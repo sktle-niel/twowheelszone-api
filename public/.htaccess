@@ -1,0 +1,16 @@
+# Apache hardening (Hostinger shared hosting).
+Options -Indexes
+
+# Force HTTPS in production (harmless locally where mod_rewrite may be absent).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteCond %{HTTP_HOST} !^localhost [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</IfModule>
+
+# Never serve dotfiles.
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>

@@ -1,0 +1,60 @@
+<?php
+// Country dial codes — mirrors the frontend's src/data/countries.ts.
+// Keep the two lists in sync when adding countries.
+
+const TWZ_COUNTRIES = [
+    'PH' => ['name' => 'Philippines',          'dial' => '+63'],
+    'AU' => ['name' => 'Australia',            'dial' => '+61'],
+    'AT' => ['name' => 'Austria',              'dial' => '+43'],
+    'BH' => ['name' => 'Bahrain',              'dial' => '+973'],
+    'BE' => ['name' => 'Belgium',              'dial' => '+32'],
+    'BN' => ['name' => 'Brunei',               'dial' => '+673'],
+    'CA' => ['name' => 'Canada',               'dial' => '+1'],
+    'CN' => ['name' => 'China',                'dial' => '+86'],
+    'CY' => ['name' => 'Cyprus',               'dial' => '+357'],
+    'CZ' => ['name' => 'Czech Republic',       'dial' => '+420'],
+    'DK' => ['name' => 'Denmark',              'dial' => '+45'],
+    'FI' => ['name' => 'Finland',              'dial' => '+358'],
+    'FR' => ['name' => 'France',               'dial' => '+33'],
+    'DE' => ['name' => 'Germany',              'dial' => '+49'],
+    'GR' => ['name' => 'Greece',               'dial' => '+30'],
+    'HK' => ['name' => 'Hong Kong',            'dial' => '+852'],
+    'IN' => ['name' => 'India',                'dial' => '+91'],
+    'ID' => ['name' => 'Indonesia',            'dial' => '+62'],
+    'IE' => ['name' => 'Ireland',              'dial' => '+353'],
+    'IL' => ['name' => 'Israel',               'dial' => '+972'],
+    'IT' => ['name' => 'Italy',                'dial' => '+39'],
+    'JP' => ['name' => 'Japan',                'dial' => '+81'],
+    'JO' => ['name' => 'Jordan',               'dial' => '+962'],
+    'KW' => ['name' => 'Kuwait',               'dial' => '+965'],
+    'LB' => ['name' => 'Lebanon',              'dial' => '+961'],
+    'MO' => ['name' => 'Macau',                'dial' => '+853'],
+    'MY' => ['name' => 'Malaysia',             'dial' => '+60'],
+    'MT' => ['name' => 'Malta',                'dial' => '+356'],
+    'NL' => ['name' => 'Netherlands',          'dial' => '+31'],
+    'NZ' => ['name' => 'New Zealand',          'dial' => '+64'],
+    'NO' => ['name' => 'Norway',               'dial' => '+47'],
+    'OM' => ['name' => 'Oman',                 'dial' => '+968'],
+    'PL' => ['name' => 'Poland',               'dial' => '+48'],
+    'PT' => ['name' => 'Portugal',             'dial' => '+351'],
+    'QA' => ['name' => 'Qatar',                'dial' => '+974'],
+    'SA' => ['name' => 'Saudi Arabia',         'dial' => '+966'],
+    'SG' => ['name' => 'Singapore',            'dial' => '+65'],
+    'ZA' => ['name' => 'South Africa',         'dial' => '+27'],
+    'KR' => ['name' => 'South Korea',          'dial' => '+82'],
+    'ES' => ['name' => 'Spain',                'dial' => '+34'],
+    'SE' => ['name' => 'Sweden',               'dial' => '+46'],
+    'CH' => ['name' => 'Switzerland',          'dial' => '+41'],
+    'TW' => ['name' => 'Taiwan',               'dial' => '+886'],
+    'TH' => ['name' => 'Thailand',             'dial' => '+66'],
+    'TR' => ['name' => 'Turkey',               'dial' => '+90'],
+    'AE' => ['name' => 'United Arab Emirates', 'dial' => '+971'],
+    'GB' => ['name' => 'United Kingdom',       'dial' => '+44'],
+    'US' => ['name' => 'United States',        'dial' => '+1'],
+    'VN' => ['name' => 'Vietnam',              'dial' => '+84'],
+];
+
+function twz_country(string $iso): ?array
+{
+    return TWZ_COUNTRIES[$iso] ?? null;
+}
