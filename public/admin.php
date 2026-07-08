@@ -28,7 +28,83 @@ try {
     $pdo = db();
     twz_require_admin($pdo);
 
+    // Per-IP rate limits (even with a valid token): a scripted or runaway
+    // client can't hammer the database. Reads get more headroom than writes.
+    $ipKey = hash('sha256', client_ip() . '|admin|' . $config['ip_salt']);
+    $isRead = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET';
+    if (!twz_rate_limit($pdo, $isRead ? 'admin-get' : 'admin-post', $ipKey, $isRead ? 240 : 60, 60)) {
+        json_out(['error' => 'Too many requests. Please slow down.'], 429);
+    }
+
     // ---------------------------------------------------------------- GET —
+    // Fair time slots for a client-local date: hourly starts that fit BOTH
+    // the client's calling window (no late nights on their side) AND PH work
+    // hours, with already-booked hours flagged so they can be disabled.
+    //   GET /admin.php?view=slots&date=YYYY-MM-DD&tz=Asia/Dubai[&kind&id]
+    if ($method === 'GET' && ($_GET['view'] ?? '') === 'slots') {
+        $tz     = (string) ($_GET['tz'] ?? TWZ_PH_TZ);
+        $date   = (string) ($_GET['date'] ?? '');
+        $exKind = (string) ($_GET['kind'] ?? ''); // reschedule: this inquiry's own
+        $exId   = (int) ($_GET['id'] ?? 0);       // booking does not block itself
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
+            || !in_array($tz, DateTimeZone::listIdentifiers(), true)
+        ) {
+            json_out(['error' => 'Invalid date or timezone.'], 422);
+        }
+
+        // Every booking near that day (both tables) for conflict flagging.
+        $utcZone   = new DateTimeZone('UTC');
+        $dayStart  = twz_parse_client_datetime($date, '00:00', $tz);
+        $rangeFrom = $dayStart->setTimezone($utcZone)->modify('-2 hour')->format('Y-m-d H:i:s');
+        $rangeTo   = $dayStart->modify('+1 day')->setTimezone($utcZone)->modify('+2 hour')->format('Y-m-d H:i:s');
+        $busy = [];
+        foreach (TWZ_KINDS as $k => $table) {
+            $stmt = $pdo->prepare(
+                "SELECT id, appointment_utc FROM $table
+                 WHERE status = 'scheduled' AND appointment_utc BETWEEN ? AND ?"
+            );
+            $stmt->execute([$rangeFrom, $rangeTo]);
+            foreach ($stmt->fetchAll() as $r) {
+                if ($k === $exKind && (int) $r['id'] === $exId) {
+                    continue;
+                }
+                $busy[] = (new DateTimeImmutable($r['appointment_utc'], $utcZone))->getTimestamp();
+            }
+        }
+
+        $slots = [];
+        for ($h = $config['client_call_start_hour']; $h < $config['client_call_end_hour']; $h++) {
+            $dt = twz_parse_client_datetime($date, sprintf('%02d:00', $h), $tz);
+            if ($dt === null) {
+                continue; // hour skipped by a DST jump
+            }
+            if (!twz_call_fits(twz_local_minutes($dt, TWZ_PH_TZ), $config['work_start_hour'], $config['work_end_hour'])) {
+                continue; // outside PH work hours
+            }
+            $ts    = $dt->getTimestamp();
+            $taken = false;
+            foreach ($busy as $b) {
+                if (abs($b - $ts) < 3600) { // 1-hour calls overlap
+                    $taken = true;
+                    break;
+                }
+            }
+            $slots[] = [
+                'time'         => $dt->format('H:i'),
+                'client_label' => $dt->format('g:i A'),
+                'ph_label'     => twz_to_ph($dt)->format('D · g:i A'),
+                'taken'        => $taken,
+                'past'         => $ts <= time() + 900, // 15-min lead time
+            ];
+        }
+
+        json_out([
+            'ok'    => true,
+            'slots' => $slots,
+            'client_window' => [$config['client_call_start_hour'], $config['client_call_end_hour']],
+        ]);
+    }
+
     if ($method === 'GET') {
         $kind = (string) ($_GET['kind'] ?? 'franchise');
         if (!isset(TWZ_KINDS[$kind])) {
@@ -77,9 +153,10 @@ try {
         $cols = $kind === 'franchise'
             ? 'id, reference, name, email, country, dial, mobile, amount, location,
                income, other_source, find_us, message, status, viewed,
-               appointment_utc, appointment_tz, created_at'
+               appointment_utc, appointment_tz, meeting_type, meeting_link, created_at'
             : 'id, reference, name, email, country, dial, mobile, subject, message,
-               status, viewed, appointment_utc, appointment_tz, created_at';
+               status, viewed, appointment_utc, appointment_tz, meeting_type,
+               meeting_link, created_at';
 
         $offset = (TWZ_PAGE_SIZE * ($page - 1));
         $list = $pdo->prepare(
@@ -151,8 +228,38 @@ try {
 
     $body   = read_json_body();
     $action = field($body, 'action', 20);
-    $kind   = field($body, 'kind', 20);
-    $id     = (int) ($body['id'] ?? 0);
+
+    // --- Account settings (no inquiry attached) ---
+    if ($action === 'update_account') {
+        $admin = twz_admin_account($pdo, $config['admin']);
+        if (!password_verify((string) ($body['current_password'] ?? ''), $admin['password_hash'])) {
+            json_out(['error' => 'Wrong current password.'], 403);
+        }
+
+        $email    = mb_strtolower(field($body, 'email', 160), 'UTF-8');
+        $password = (string) ($body['password'] ?? ''); // '' = keep the current one
+        $errors = [];
+        if (($msg = twz_validate_email($email)) !== null) {
+            $errors['email'] = $msg;
+        }
+        if ($password !== '' && strlen($password) < 8) {
+            $errors['password'] = 'Use at least 8 characters.';
+        }
+        if ($errors) {
+            json_out(['errors' => $errors], 422);
+        }
+
+        twz_set_setting($pdo, 'admin_email', $email);
+        if ($password !== '') {
+            twz_set_setting($pdo, 'admin_password_hash', password_hash($password, PASSWORD_DEFAULT));
+            // A changed password should invalidate every other signed-in device.
+            twz_revoke_other_sessions($pdo);
+        }
+        json_out(['ok' => true, 'email' => $email, 'password_changed' => $password !== '']);
+    }
+
+    $kind = field($body, 'kind', 20);
+    $id   = (int) ($body['id'] ?? 0);
 
     if (!isset(TWZ_KINDS[$kind])) {
         json_out(['error' => 'Unknown kind.'], 422);
@@ -186,7 +293,9 @@ try {
     if ($action === 'unschedule') {
         $old = twz_appointment_view($row['appointment_utc'], $row['appointment_tz']);
         $pdo->prepare(
-            "UPDATE $table SET status = 'contacted', appointment_utc = NULL, appointment_tz = NULL
+            "UPDATE $table SET status = 'contacted', appointment_utc = NULL, appointment_tz = NULL,
+                    meeting_type = NULL, meeting_link = NULL,
+                    reminder_day_sent = 0, reminder_soon_sent = 0
              WHERE id = ?"
         )->execute([$id]);
 
@@ -219,6 +328,19 @@ try {
         $date = field($body, 'date', 10);  // YYYY-MM-DD (client's local date)
         $time = field($body, 'time', 5);   // HH:MM      (client's local time)
         $tz   = field($body, 'tz', 64);    // client's IANA timezone
+        $meetingType = field($body, 'meeting_type', 10);   // online | inperson
+        $meetingLink = field($body, 'meeting_link', 300);  // required when online
+
+        if (!in_array($meetingType, ['online', 'inperson'], true)) {
+            json_out(['error' => 'Pick a meeting type: online (Google Meet) or in-person.'], 422);
+        }
+        if ($meetingType === 'online') {
+            if (!preg_match('#^https://#i', $meetingLink) || !filter_var($meetingLink, FILTER_VALIDATE_URL)) {
+                json_out(['error' => 'Add the Google Meet link (starts with https://) so the client can just click it.'], 422);
+            }
+        } else {
+            $meetingLink = null;
+        }
 
         $dt = twz_parse_client_datetime($date, $time, $tz);
         if ($dt === null) {
@@ -227,21 +349,57 @@ try {
         if ($dt->getTimestamp() <= time()) {
             json_out(['error' => 'The appointment must be in the future.'], 422);
         }
-        if (!twz_within_ph_work_hours($dt, $config['work_start_hour'], $config['work_end_hour'])) {
+
+        // Fair-hours guards: the call must fit the client's own calling window
+        // AND PH work hours (nobody gets a late-night / early-morning call).
+        if (!twz_call_fits(twz_local_minutes($dt, $tz), $config['client_call_start_hour'], $config['client_call_end_hour'])) {
+            json_out([
+                'error' => 'That is ' . $dt->format('g:i A') . " on the client's side — outside their "
+                    . 'calling window (' . $config['client_call_start_hour'] . ':00–'
+                    . $config['client_call_end_hour'] . ':00 their time). Pick one of the suggested slots.',
+            ], 422);
+        }
+        if (!twz_call_fits(twz_local_minutes($dt, TWZ_PH_TZ), $config['work_start_hour'], $config['work_end_hour'])) {
             $ph = twz_format_moment(twz_to_ph($dt));
             json_out([
                 'error' => "That time is $ph in the Philippines — outside work hours "
                     . '(' . $config['work_start_hour'] . ':00–' . $config['work_end_hour'] . ':00 PH time). '
-                    . 'Pick a client time that lands inside the window.',
+                    . 'Pick one of the suggested slots.',
             ], 422);
+        }
+
+        // Double-booking guard: one call per one-hour slot, across BOTH tables
+        // (this inquiry's own booking doesn't block its reschedule).
+        $utc = $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        foreach (TWZ_KINDS as $k => $t) {
+            $sql = "SELECT reference FROM $t
+                    WHERE status = 'scheduled' AND appointment_utc IS NOT NULL
+                      AND ABS(TIMESTAMPDIFF(MINUTE, appointment_utc, ?)) < 60"
+                . ($k === $kind ? ' AND id <> ?' : '') . ' LIMIT 1';
+            $conflict = $pdo->prepare($sql);
+            $conflict->execute($k === $kind ? [$utc, $id] : [$utc]);
+            if ($conflict->fetch()) {
+                json_out([
+                    'error' => 'That time slot is already booked for another client. Pick a different slot.',
+                ], 409);
+            }
         }
 
         $isReschedule = $row['appointment_utc'] !== null;
 
-        $utc = $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        // Reminder bookkeeping: reset for the new time, but pre-mark any
+        // threshold that is ALREADY inside its window, so a call booked for
+        // later today doesn't immediately fire a "tomorrow" reminder.
+        $remaining = $dt->getTimestamp() - time();
+        $dayDone   = $remaining <= $config['reminder_day_hours'] * 3600 ? 1 : 0;
+        $soonDone  = $remaining <= $config['reminder_soon_minutes'] * 60 ? 1 : 0;
+
         $pdo->prepare(
-            "UPDATE $table SET status = 'scheduled', appointment_utc = ?, appointment_tz = ? WHERE id = ?"
-        )->execute([$utc, $tz, $id]);
+            "UPDATE $table SET status = 'scheduled', appointment_utc = ?, appointment_tz = ?,
+                    meeting_type = ?, meeting_link = ?,
+                    reminder_day_sent = ?, reminder_soon_sent = ?
+             WHERE id = ?"
+        )->execute([$utc, $tz, $meetingType, $meetingLink, $dayDone, $soonDone, $id]);
 
         $view = twz_appointment_view($utc, $tz);
 
@@ -259,7 +417,9 @@ try {
                 : ' <span style="color:#6f6f6a;">(your time — ' . htmlspecialchars($tz) . ')</span>'
                     . '<br><span style="color:#6f6f6a;">That is ' . htmlspecialchars($view['ph_time'])
                     . ' in the Philippines.</span>')
-            . '</p><p style="color:#9a9a96;font-size:12px;">Reference: '
+            . '</p>'
+            . twz_meeting_html($meetingType, $meetingLink)
+            . '<p style="color:#9a9a96;font-size:12px;">Reference: '
             . htmlspecialchars((string) $row['reference'])
             . ' · Track it anytime: ' . htmlspecialchars($config['site_url'] . '/status') . '</p>';
 
@@ -275,7 +435,13 @@ try {
             $bodyHtml
         );
 
-        json_out(['ok' => true, 'status' => 'scheduled', 'appointment' => $view]);
+        json_out([
+            'ok'           => true,
+            'status'       => 'scheduled',
+            'appointment'  => $view,
+            'meeting_type' => $meetingType,
+            'meeting_link' => $meetingLink,
+        ]);
     }
 
     json_out(['error' => 'Unknown action.'], 422);

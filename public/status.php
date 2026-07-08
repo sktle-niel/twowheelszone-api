@@ -29,7 +29,8 @@ try {
     $kind = null;
     foreach (['franchise' => 'franchise_applications', 'contact' => 'contact_messages'] as $k => $table) {
         $stmt = $pdo->prepare(
-            "SELECT name, status, appointment_utc, appointment_tz, created_at
+            "SELECT name, status, appointment_utc, appointment_tz,
+                    meeting_type, meeting_link, created_at
                FROM $table WHERE reference = ? LIMIT 1"
         );
         $stmt->execute([$ref]);
@@ -42,6 +43,12 @@ try {
         json_out(['found' => false]);
     }
 
+    $appointment = twz_appointment_view($row['appointment_utc'], $row['appointment_tz']);
+    if ($appointment !== null) {
+        $appointment['meeting_type'] = $row['meeting_type']; // online | inperson | null
+        $appointment['meeting_link'] = $row['meeting_type'] === 'online' ? $row['meeting_link'] : null;
+    }
+
     json_out([
         'found'       => true,
         'kind'        => $kind, // 'franchise' | 'contact'
@@ -49,7 +56,7 @@ try {
         'first_name'  => explode(' ', trim((string) $row['name']))[0],
         'status'      => $row['status'],
         'submitted'   => (new DateTimeImmutable($row['created_at']))->format('M j, Y'),
-        'appointment' => twz_appointment_view($row['appointment_utc'], $row['appointment_tz']),
+        'appointment' => $appointment,
     ]);
 } catch (Throwable $e) {
     error_log('TWZ status error: ' . $e->getMessage());

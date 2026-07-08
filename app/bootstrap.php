@@ -12,6 +12,7 @@ require __DIR__ . '/countries.php';
 require __DIR__ . '/validation.php';
 require __DIR__ . '/guard.php';
 require __DIR__ . '/auth.php';
+require __DIR__ . '/settings.php';
 require __DIR__ . '/schedule.php';
 require __DIR__ . '/mailer.php';
 

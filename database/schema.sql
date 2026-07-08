@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS contact_messages (
     viewed      TINYINT(1)       NOT NULL DEFAULT 0,      -- admin has opened this inquiry
     appointment_utc DATETIME     NULL,                    -- UTC instant of the scheduled call
     appointment_tz  VARCHAR(64)  NULL,                    -- client's IANA timezone (e.g. Asia/Dubai)
+    meeting_type VARCHAR(10)     NULL,                    -- online | inperson
+    meeting_link VARCHAR(300)    NULL,                    -- Google Meet link (online only)
+    reminder_day_sent  TINYINT(1) NOT NULL DEFAULT 0,     -- "tomorrow" reminder emailed
+    reminder_soon_sent TINYINT(1) NOT NULL DEFAULT 0,     -- "starting soon" reminder emailed
     created_at  TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_contact_reference (reference),
@@ -52,6 +56,10 @@ CREATE TABLE IF NOT EXISTS franchise_applications (
     viewed       TINYINT(1)      NOT NULL DEFAULT 0,      -- admin has opened this inquiry
     appointment_utc DATETIME     NULL,                    -- UTC instant of the scheduled call
     appointment_tz  VARCHAR(64)  NULL,                    -- client's IANA timezone (e.g. Asia/Dubai)
+    meeting_type VARCHAR(10)     NULL,                    -- online | inperson
+    meeting_link VARCHAR(300)    NULL,                    -- Google Meet link (online only)
+    reminder_day_sent  TINYINT(1) NOT NULL DEFAULT 0,     -- "tomorrow" reminder emailed
+    reminder_soon_sent TINYINT(1) NOT NULL DEFAULT 0,     -- "starting soon" reminder emailed
     created_at   TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_franchise_reference (reference),
@@ -81,6 +89,15 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_login_ip_created (ip_hash, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Editable key/value settings (admin Account page: login email + password
+-- hash; the email doubles as the inquiry-notification destination).
+CREATE TABLE IF NOT EXISTS app_settings (
+    name       VARCHAR(64)  NOT NULL,
+    value      TEXT         NOT NULL,
+    updated_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Generic sliding-window rate-limit hits (status lookups, per-account login caps).

@@ -46,6 +46,18 @@ return [
     'work_start_hour' => (int) (getenv('WORK_START_HOUR') ?: 7),   // 7 AM
     'work_end_hour'   => (int) (getenv('WORK_END_HOUR') ?: 21),   // 9 PM
 
+    // --- Client-side calling window (the CLIENT's local clock) ---
+    // Calls must start no earlier than start and be done by end, so nobody
+    // gets rung at late night / early morning wherever they live.
+    'client_call_start_hour' => (int) (getenv('CLIENT_CALL_START_HOUR') ?: 6),  // 6 AM
+    'client_call_end_hour'   => (int) (getenv('CLIENT_CALL_END_HOUR') ?: 20),   // 8 PM
+
+    // --- Appointment reminders (bin/reminders.php cron) ---
+    // "Tomorrow" reminder this many hours before the call, and a "starting
+    // soon" reminder this many minutes before. Both go to client AND owner.
+    'reminder_day_hours'   => (int) (getenv('REMINDER_DAY_HOURS') ?: 24),
+    'reminder_soon_minutes' => (int) (getenv('REMINDER_SOON_MINUTES') ?: 90),
+
     // Public site URL — used for the "check your status" link in emails.
     'site_url' => rtrim(getenv('SITE_URL') ?: 'http://localhost:5174', '/'),
 

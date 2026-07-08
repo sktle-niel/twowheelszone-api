@@ -29,6 +29,12 @@ function security_headers(): void
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: no-referrer');
     header('Cross-Origin-Opener-Policy: same-origin');
+    header('Cross-Origin-Resource-Policy: same-site');
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()');
+    header('X-Permitted-Cross-Domain-Policies: none');
+    // API responses are JSON only; a strict CSP neutralizes any attempt to
+    // render one in a browser context.
+    header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
 
     // HSTS — only meaningful over HTTPS (browsers ignore it on plain HTTP).
     $https = (($_SERVER['HTTPS'] ?? '') !== '' && ($_SERVER['HTTPS'] ?? '') !== 'off')
@@ -61,11 +67,13 @@ function require_allowed_origin(array $allowed): void
     }
 }
 
-// Send a JSON response and stop.
+// Send a JSON response and stop. Never cached — responses carry per-user or
+// fast-moving data (sessions, inquiry lists, statuses).
 function json_out($data, int $code = 200): void
 {
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }

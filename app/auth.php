@@ -79,6 +79,15 @@ function twz_logout(PDO $pdo): void
     }
 }
 
+// Revoke every OTHER active session, keeping only the one making the current
+// request signed in. Call right after a password change so a leaked/stolen
+// token can't outlive the credential rotation.
+function twz_revoke_other_sessions(PDO $pdo): void
+{
+    $pdo->prepare("DELETE FROM sessions WHERE token_hash <> ?")
+        ->execute([hash('sha256', twz_bearer_token())]);
+}
+
 // A syntactically valid bcrypt hash that no real password will ever match.
 // Used to make a login attempt against the wrong email pay the same
 // password_verify() cost as a real one, so response timing can't be used to

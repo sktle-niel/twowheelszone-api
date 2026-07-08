@@ -68,6 +68,9 @@ try {
     $pdo    = db();
     $ipHash = twz_ip_hash($config['ip_salt']);
 
+    // Owner notifications follow the Account page's configured email.
+    $config['mail'] = twz_mail_config($pdo, $config);
+
     twz_enforce_ip_limit($pdo, 'contact_messages', $ipHash, RL_MIN_SECONDS, RL_MAX_HOURLY, RL_MAX_DAILY);
     twz_enforce_fresh_email(
         $pdo,

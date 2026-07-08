@@ -67,6 +67,8 @@ twowheelszone-api/
 │  ├─ mailer.php        # branded owner + client emails
 │  └─ validation.php    # server-side mirror of src/lib/validate.ts
 ├─ bin/cleanup.php      # daily cron: anonymize ip_hash/user_agent after 7 days
+├─ bin/reminders.php    # 10-15 min cron: "tomorrow" + "starting soon" call
+│                       #   reminders to both the client and the owner
 ├─ database/schema.sql
 ├─ public/              # web root (point the subdomain's docroot HERE)
 └─ .env                 # secrets (git-ignored; see .env.example)

@@ -25,7 +25,7 @@ try {
     $ipHash = twz_ip_hash($config['ip_salt']);
     twz_login_guard($pdo, $ipHash); // per-IP brute-force throttle
 
-    $admin        = $config['admin'];
+    $admin        = twz_admin_account($pdo, $config['admin']); // DB first, .env fallback
     $isAdminEmail = $admin['password_hash'] !== ''
         && strtolower($admin['email']) === strtolower($email);
 
@@ -55,6 +55,7 @@ try {
     if ($isAdminEmail) {
         twz_rate_add($pdo, 'login-fail-admin', $acctKey);
     }
+    usleep(300000); // flat 300ms tax per failed attempt slows scripted guessing
     json_out(['error' => 'Wrong email or password.'], 401);
 } catch (Throwable $e) {
     error_log('TWZ login error: ' . $e->getMessage());

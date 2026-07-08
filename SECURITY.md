@@ -38,15 +38,23 @@ accounts, sessions, or uploads — the attack surface is two POST endpoints.
 7. **Leave `APP_ENV` unset in production** (defaults to `production`) so the
    app warns loudly to the error log if `ALLOWED_ORIGINS` is ever `*`.
 
-8. **Schedule `bin/cleanup.php`** daily (hPanel → Cron Jobs:
-   `php /home/.../twowheelszone-api/bin/cleanup.php`). It anonymizes
-   `ip_hash` / `user_agent` on rows older than 7 days — leads are kept.
+8. **Schedule the cron jobs** (hPanel → Cron Jobs):
+   - `php /home/.../twowheelszone-api/bin/cleanup.php` — daily. Anonymizes
+     `ip_hash` / `user_agent` on rows older than 7 days — leads are kept.
+   - `php /home/.../twowheelszone-api/bin/reminders.php` — every 10-15
+     minutes. Sends the "call is tomorrow" and "starting soon" reminders
+     (both client and owner). Tune via `REMINDER_DAY_HOURS` /
+     `REMINDER_SOON_MINUTES` in `.env`.
 
 ## Built-in protections (already in the code)
 
 - **Rate limits (per IP, salted-hashed):**
   - Contact: 30 s min gap + 5/hour + 15/day.
   - Franchise: 60 s min gap + 2/hour + 3/day.
+  - Status tracker: 30 lookups/minute.
+  - Admin API (even with a valid token): 240 reads/min + 60 writes/min.
+  - Session checks: 120/min. Login: 10 fails/15 min per IP + 5/30 min on the
+    admin account itself + a flat 300 ms delay on every failed attempt.
 - **Used-email guard:** an email that already inquired is rejected with a
   friendly 409 — 24 h cooldown for contact, one-application-forever for
   franchise (both tunable in `.env`). Emails are normalized to lowercase.
@@ -64,8 +72,12 @@ accounts, sessions, or uploads — the attack surface is two POST endpoints.
   warning if `ALLOWED_ORIGINS=*` reaches a non-development environment.
 - **Request size cap:** JSON bodies over 32 KB are rejected (413).
 - **Headers:** `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
-  `Cross-Origin-Opener-Policy`, `Strict-Transport-Security` (over HTTPS);
-  `X-Powered-By` removed.
+  `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`,
+  `Permissions-Policy`, a deny-all `Content-Security-Policy` (JSON-only API),
+  `Strict-Transport-Security` (over HTTPS); `X-Powered-By` removed. Every
+  JSON response is `Cache-Control: no-store` so tokens/lists never land in
+  shared caches. The frontend serves `robots.txt` disallowing `/admin` and
+  the dashboard page injects `noindex, nofollow`.
 - **Privacy:** raw IPs are never stored — only salted SHA-256 hashes, and even
   those are wiped by the daily cleanup after 7 days.
 

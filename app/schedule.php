@@ -41,6 +41,20 @@ function twz_within_ph_work_hours(DateTimeImmutable $dt, int $startHour, int $en
     return $minutes >= $startHour * 60 && $minutes <= $endHour * 60;
 }
 
+// Minutes since local midnight for the same instant viewed in $tz.
+function twz_local_minutes(DateTimeImmutable $dt, string $tz): int
+{
+    $local = $dt->setTimezone(new DateTimeZone($tz));
+    return (int) $local->format('G') * 60 + (int) $local->format('i');
+}
+
+// A one-hour call starting at $minutes fits the window [startHour, endHour]:
+// it starts no earlier than the window opens and is finished by the close.
+function twz_call_fits(int $minutes, int $startHour, int $endHour): bool
+{
+    return $minutes >= $startHour * 60 && $minutes + 60 <= $endHour * 60;
+}
+
 // "Fri, Jul 10, 2026 · 4:00 PM"
 function twz_format_moment(DateTimeImmutable $dt): string
 {

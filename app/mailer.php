@@ -82,6 +82,49 @@ function twz_email_shell(string $headline, string $inner): string
 </div>';
 }
 
+// The "xxx-yyyy-zzz" meeting code out of a Meet URL — the part people can
+// type into the Meet app directly instead of clicking the link.
+function twz_meet_code(string $link): ?string
+{
+    $path = trim((string) parse_url($link, PHP_URL_PATH), '/');
+    return preg_match('/^[a-z]{3,4}-[a-z]{4}-[a-z]{3,4}$/i', $path) ? $path : null;
+}
+
+// Email block for the meeting type: a big tappable Google Meet button (plus
+// the plain meeting code, for typing into the Meet app directly) for online
+// calls, or the branch address for face-to-face meetings.
+function twz_meeting_html(?string $type, ?string $link): string
+{
+    if ($type === 'online' && $link) {
+        $code = twz_meet_code($link);
+        return '<p style="margin:14px 0 4px;">'
+            . '<a href="' . htmlspecialchars($link) . '" '
+            . 'style="display:inline-block;background:#1F8E16;color:#ffffff;padding:11px 24px;'
+            . 'border-radius:6px;text-decoration:none;font-weight:700;font-size:14px;">'
+            . 'Join Google Meet</a>'
+            . ($code
+                ? '<br><span style="font-size:11px;color:#9a9a96;">or enter this code in the Meet app</span><br>'
+                    . '<span style="display:inline-block;margin-top:4px;padding:4px 10px;background:#f4f4f2;'
+                    . 'border-radius:4px;font-family:ui-monospace,Consolas,monospace;font-size:15px;'
+                    . 'font-weight:700;letter-spacing:0.5px;color:#131410;">' . htmlspecialchars($code) . '</span>'
+                : '<br><span style="font-size:12px;color:#9a9a96;">' . htmlspecialchars($link) . '</span>')
+            . '</p>';
+    }
+    if ($type === 'inperson') {
+        return '<p style="color:#3f3f3a;font-size:14px;line-height:1.6;">This is a '
+            . '<strong>face-to-face meeting</strong> at our branch: 329 Malvar Road, '
+            . 'Puerto Princesa City, Palawan.</p>';
+    }
+    return '';
+}
+
+// "Online (Google Meet)" / "In-person (branch)" for the owner's detail rows.
+function twz_meeting_label(?string $type): string
+{
+    return $type === 'online' ? 'Online (Google Meet)'
+        : ($type === 'inperson' ? 'In-person (branch)' : '—');
+}
+
 function twz_rows_as_text(array $rows): string
 {
     $lines = [];
