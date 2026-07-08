@@ -18,9 +18,10 @@ $config = require __DIR__ . '/../app/bootstrap.php';
 cors($config['allowed_origins']);
 security_headers();
 
-const TWZ_STATUSES = ['new', 'contacted', 'scheduled', 'completed', 'closed'];
-const TWZ_KINDS    = ['franchise' => 'franchise_applications', 'contact' => 'contact_messages'];
+const TWZ_STATUSES  = ['new', 'contacted', 'scheduled', 'completed', 'closed'];
+const TWZ_KINDS     = ['franchise' => 'franchise_applications', 'contact' => 'contact_messages'];
 const TWZ_PAGE_SIZE = 10;
+const TWZ_DURATIONS = [30, 60, 90, 120]; // minutes
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
@@ -37,22 +38,26 @@ try {
     }
 
     // ---------------------------------------------------------------- GET —
-    // Fair time slots for a client-local date: hourly starts that fit BOTH
-    // the client's calling window (no late nights on their side) AND PH work
-    // hours, with already-booked hours flagged so they can be disabled.
-    //   GET /admin.php?view=slots&date=YYYY-MM-DD&tz=Asia/Dubai[&kind&id]
+    // Fair time slots for a client-local date + duration: hourly starts that
+    // fit BOTH the client's calling window (no late nights on their side) AND
+    // PH work hours for the full length of the meeting, with slots that would
+    // overlap an existing booking flagged so they can be disabled.
+    //   GET /admin.php?view=slots&date=YYYY-MM-DD&tz=Asia/Dubai&duration=60[&kind&id]
     if ($method === 'GET' && ($_GET['view'] ?? '') === 'slots') {
-        $tz     = (string) ($_GET['tz'] ?? TWZ_PH_TZ);
-        $date   = (string) ($_GET['date'] ?? '');
-        $exKind = (string) ($_GET['kind'] ?? ''); // reschedule: this inquiry's own
-        $exId   = (int) ($_GET['id'] ?? 0);       // booking does not block itself
+        $tz       = (string) ($_GET['tz'] ?? TWZ_PH_TZ);
+        $date     = (string) ($_GET['date'] ?? '');
+        $duration = (int) ($_GET['duration'] ?? 60);
+        $exKind   = (string) ($_GET['kind'] ?? ''); // reschedule: this inquiry's own
+        $exId     = (int) ($_GET['id'] ?? 0);       // booking does not block itself
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
             || !in_array($tz, DateTimeZone::listIdentifiers(), true)
+            || !in_array($duration, TWZ_DURATIONS, true)
         ) {
-            json_out(['error' => 'Invalid date or timezone.'], 422);
+            json_out(['error' => 'Invalid date, timezone, or duration.'], 422);
         }
 
-        // Every booking near that day (both tables) for conflict flagging.
+        // Every booking near that day (both tables) for conflict flagging,
+        // each with its OWN stored duration (bookings aren't all the same length).
         $utcZone   = new DateTimeZone('UTC');
         $dayStart  = twz_parse_client_datetime($date, '00:00', $tz);
         $rangeFrom = $dayStart->setTimezone($utcZone)->modify('-2 hour')->format('Y-m-d H:i:s');
@@ -60,7 +65,7 @@ try {
         $busy = [];
         foreach (TWZ_KINDS as $k => $table) {
             $stmt = $pdo->prepare(
-                "SELECT id, appointment_utc FROM $table
+                "SELECT id, appointment_utc, duration_minutes FROM $table
                  WHERE status = 'scheduled' AND appointment_utc BETWEEN ? AND ?"
             );
             $stmt->execute([$rangeFrom, $rangeTo]);
@@ -68,7 +73,8 @@ try {
                 if ($k === $exKind && (int) $r['id'] === $exId) {
                     continue;
                 }
-                $busy[] = (new DateTimeImmutable($r['appointment_utc'], $utcZone))->getTimestamp();
+                $bStart = (new DateTimeImmutable($r['appointment_utc'], $utcZone))->getTimestamp();
+                $busy[] = ['start' => $bStart, 'end' => $bStart + (int) $r['duration_minutes'] * 60];
             }
         }
 
@@ -78,23 +84,28 @@ try {
             if ($dt === null) {
                 continue; // hour skipped by a DST jump
             }
-            if (!twz_call_fits(twz_local_minutes($dt, TWZ_PH_TZ), $config['work_start_hour'], $config['work_end_hour'])) {
-                continue; // outside PH work hours
+            if (!twz_call_fits(twz_local_minutes($dt, $tz), $config['client_call_start_hour'], $config['client_call_end_hour'], $duration)) {
+                continue; // meeting would run past the client's own window
             }
-            $ts    = $dt->getTimestamp();
-            $taken = false;
+            if (!twz_call_fits(twz_local_minutes($dt, TWZ_PH_TZ), $config['work_start_hour'], $config['work_end_hour'], $duration)) {
+                continue; // meeting would run past PH work hours
+            }
+            $start   = $dt->getTimestamp();
+            $end     = $start + $duration * 60;
+            $taken   = false;
             foreach ($busy as $b) {
-                if (abs($b - $ts) < 3600) { // 1-hour calls overlap
+                if ($start < $b['end'] && $b['start'] < $end) { // interval overlap
                     $taken = true;
                     break;
                 }
             }
+            $dtEnd = $dt->modify("+{$duration} minutes");
             $slots[] = [
                 'time'         => $dt->format('H:i'),
-                'client_label' => $dt->format('g:i A'),
-                'ph_label'     => twz_to_ph($dt)->format('D · g:i A'),
+                'client_label' => $dt->format('g:i A') . ' - ' . $dtEnd->format('g:i A'),
+                'ph_label'     => twz_to_ph($dt)->format('D · g:i A') . ' - ' . twz_to_ph($dtEnd)->format('g:i A'),
                 'taken'        => $taken,
-                'past'         => $ts <= time() + 900, // 15-min lead time
+                'past'         => $start <= time() + 900, // 15-min lead time
             ];
         }
 
@@ -153,10 +164,11 @@ try {
         $cols = $kind === 'franchise'
             ? 'id, reference, name, email, country, dial, mobile, amount, location,
                income, other_source, find_us, message, status, viewed,
-               appointment_utc, appointment_tz, meeting_type, meeting_link, created_at'
+               appointment_utc, appointment_tz, meeting_type, meeting_link,
+               duration_minutes, created_at'
             : 'id, reference, name, email, country, dial, mobile, subject, message,
                status, viewed, appointment_utc, appointment_tz, meeting_type,
-               meeting_link, created_at';
+               meeting_link, duration_minutes, created_at';
 
         $offset = (TWZ_PAGE_SIZE * ($page - 1));
         $list = $pdo->prepare(
@@ -168,8 +180,12 @@ try {
 
         $items = [];
         foreach ($list->fetchAll() as $r) {
-            $r['appointment'] = twz_appointment_view($r['appointment_utc'], $r['appointment_tz']);
-            unset($r['appointment_utc'], $r['appointment_tz']);
+            $r['appointment'] = twz_appointment_view(
+                $r['appointment_utc'],
+                $r['appointment_tz'],
+                (int) ($r['duration_minutes'] ?? 60)
+            );
+            unset($r['appointment_utc'], $r['appointment_tz'], $r['duration_minutes']);
             $r['country_name'] = twz_country((string) $r['country'])['name'] ?? $r['country'];
             $items[] = $r;
         }
@@ -291,7 +307,11 @@ try {
     }
 
     if ($action === 'unschedule') {
-        $old = twz_appointment_view($row['appointment_utc'], $row['appointment_tz']);
+        $old = twz_appointment_view(
+            $row['appointment_utc'],
+            $row['appointment_tz'],
+            (int) ($row['duration_minutes'] ?? 60)
+        );
         $pdo->prepare(
             "UPDATE $table SET status = 'contacted', appointment_utc = NULL, appointment_tz = NULL,
                     meeting_type = NULL, meeting_link = NULL,
@@ -299,17 +319,17 @@ try {
              WHERE id = ?"
         )->execute([$id]);
 
-        // Tell the client their call was cancelled — never leave them waiting
-        // for a call that isn't coming.
+        // Tell the client their meeting was cancelled — never leave them
+        // waiting for one that isn't coming.
         if ($old !== null) {
             $firstName = explode(' ', trim((string) $row['name']))[0];
             twz_send_client_confirmation(
                 $config['mail'],
                 (string) $row['email'],
                 (string) $row['name'],
-                'Your scheduled call was cancelled — Two Wheels Zone [' . $row['reference'] . ']',
-                'Hi ' . htmlspecialchars($firstName) . ', about your scheduled call',
-                '<p style="color:#3f3f3a;font-size:14px;line-height:1.6;">Your call on '
+                'Your scheduled meeting was cancelled — Two Wheels Zone [' . $row['reference'] . ']',
+                'Hi ' . htmlspecialchars($firstName) . ', about your scheduled meeting',
+                '<p style="color:#3f3f3a;font-size:14px;line-height:1.6;">Your meeting on '
                     . '<strong>' . htmlspecialchars($old['client_time']) . '</strong>'
                     . ($row['appointment_tz'] !== TWZ_PH_TZ
                         ? ' <span style="color:#6f6f6a;">(your time — ' . htmlspecialchars((string) $row['appointment_tz']) . ')</span>'
@@ -328,9 +348,13 @@ try {
         $date = field($body, 'date', 10);  // YYYY-MM-DD (client's local date)
         $time = field($body, 'time', 5);   // HH:MM      (client's local time)
         $tz   = field($body, 'tz', 64);    // client's IANA timezone
+        $duration = (int) ($body['duration'] ?? 60); // minutes: 30 | 60 | 90 | 120
         $meetingType = field($body, 'meeting_type', 10);   // online | inperson
         $meetingLink = field($body, 'meeting_link', 300);  // required when online
 
+        if (!in_array($duration, TWZ_DURATIONS, true)) {
+            json_out(['error' => 'Pick a valid meeting duration.'], 422);
+        }
         if (!in_array($meetingType, ['online', 'inperson'], true)) {
             json_out(['error' => 'Pick a meeting type: online (Google Meet) or in-person.'], 422);
         }
@@ -350,34 +374,43 @@ try {
             json_out(['error' => 'The appointment must be in the future.'], 422);
         }
 
-        // Fair-hours guards: the call must fit the client's own calling window
-        // AND PH work hours (nobody gets a late-night / early-morning call).
-        if (!twz_call_fits(twz_local_minutes($dt, $tz), $config['client_call_start_hour'], $config['client_call_end_hour'])) {
+        // Fair-hours guards: the meeting (for its FULL duration) must fit the
+        // client's own calling window AND PH work hours (nobody gets a
+        // late-night / early-morning meeting, and it can't run past closing).
+        if (!twz_call_fits(twz_local_minutes($dt, $tz), $config['client_call_start_hour'], $config['client_call_end_hour'], $duration)) {
             json_out([
-                'error' => 'That is ' . $dt->format('g:i A') . " on the client's side — outside their "
-                    . 'calling window (' . $config['client_call_start_hour'] . ':00–'
-                    . $config['client_call_end_hour'] . ':00 their time). Pick one of the suggested slots.',
+                'error' => 'A ' . $duration . '-minute meeting starting ' . $dt->format('g:i A')
+                    . " on the client's side would run outside their calling window ("
+                    . $config['client_call_start_hour'] . ':00–' . $config['client_call_end_hour']
+                    . ':00 their time). Pick one of the suggested slots or a shorter duration.',
             ], 422);
         }
-        if (!twz_call_fits(twz_local_minutes($dt, TWZ_PH_TZ), $config['work_start_hour'], $config['work_end_hour'])) {
+        if (!twz_call_fits(twz_local_minutes($dt, TWZ_PH_TZ), $config['work_start_hour'], $config['work_end_hour'], $duration)) {
             $ph = twz_format_moment(twz_to_ph($dt));
             json_out([
-                'error' => "That time is $ph in the Philippines — outside work hours "
-                    . '(' . $config['work_start_hour'] . ':00–' . $config['work_end_hour'] . ':00 PH time). '
-                    . 'Pick one of the suggested slots.',
+                'error' => "A $duration-minute meeting starting $ph in the Philippines would run "
+                    . 'outside work hours (' . $config['work_start_hour'] . ':00–' . $config['work_end_hour']
+                    . ':00 PH time). Pick one of the suggested slots or a shorter duration.',
             ], 422);
         }
 
-        // Double-booking guard: one call per one-hour slot, across BOTH tables
-        // (this inquiry's own booking doesn't block its reschedule).
+        // Double-booking guard: no two meetings may overlap, across BOTH
+        // tables (this inquiry's own booking doesn't block its reschedule).
+        // Two intervals [startA, startA+durA) and [startB, startB+durB)
+        // overlap exactly when startA < endB AND startB < endA.
         $utc = $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         foreach (TWZ_KINDS as $k => $t) {
             $sql = "SELECT reference FROM $t
                     WHERE status = 'scheduled' AND appointment_utc IS NOT NULL
-                      AND ABS(TIMESTAMPDIFF(MINUTE, appointment_utc, ?)) < 60"
+                      AND ? < DATE_ADD(appointment_utc, INTERVAL duration_minutes MINUTE)
+                      AND appointment_utc < DATE_ADD(?, INTERVAL ? MINUTE)"
                 . ($k === $kind ? ' AND id <> ?' : '') . ' LIMIT 1';
+            $params = [$utc, $utc, $duration];
+            if ($k === $kind) {
+                $params[] = $id;
+            }
             $conflict = $pdo->prepare($sql);
-            $conflict->execute($k === $kind ? [$utc, $id] : [$utc]);
+            $conflict->execute($params);
             if ($conflict->fetch()) {
                 json_out([
                     'error' => 'That time slot is already booked for another client. Pick a different slot.',
@@ -396,12 +429,12 @@ try {
 
         $pdo->prepare(
             "UPDATE $table SET status = 'scheduled', appointment_utc = ?, appointment_tz = ?,
-                    meeting_type = ?, meeting_link = ?,
+                    meeting_type = ?, meeting_link = ?, duration_minutes = ?,
                     reminder_day_sent = ?, reminder_soon_sent = ?
              WHERE id = ?"
-        )->execute([$utc, $tz, $meetingType, $meetingLink, $dayDone, $soonDone, $id]);
+        )->execute([$utc, $tz, $meetingType, $meetingLink, $duration, $dayDone, $soonDone, $id]);
 
-        $view = twz_appointment_view($utc, $tz);
+        $view = twz_appointment_view($utc, $tz, $duration);
 
         // Best-effort schedule confirmation to the client, in THEIR local time.
         // A reschedule says so explicitly, so the change is impossible to miss.
@@ -409,8 +442,8 @@ try {
         $sameTz = $view['client_time'] === $view['ph_time'] && $tz === TWZ_PH_TZ;
         $bodyHtml = '<p style="color:#3f3f3a;font-size:14px;line-height:1.6;">'
             . ($isReschedule
-                ? 'Your call has been <strong>moved to a new time</strong>. Our team will now call you on<br>'
-                : 'Our team will call you on<br>')
+                ? 'Your meeting has been <strong>moved to a new time</strong>. Our team will now meet with you on<br>'
+                : 'Our team will meet with you on<br>')
             . '<strong style="font-size:16px;">' . htmlspecialchars($view['client_time']) . '</strong>'
             . ($sameTz
                 ? ''
@@ -427,11 +460,11 @@ try {
             $config['mail'],
             (string) $row['email'],
             (string) $row['name'],
-            ($isReschedule ? 'Your call has been rescheduled' : 'Your call is scheduled')
+            ($isReschedule ? 'Your meeting has been rescheduled' : 'Your meeting is scheduled')
                 . ' — Two Wheels Zone [' . $row['reference'] . ']',
             $isReschedule
-                ? 'Hi ' . htmlspecialchars($firstName) . ', your call has a new schedule.'
-                : 'Salamat, ' . htmlspecialchars($firstName) . '! Your call is booked.',
+                ? 'Hi ' . htmlspecialchars($firstName) . ', your meeting has a new schedule.'
+                : 'Salamat, ' . htmlspecialchars($firstName) . '! Your meeting is booked.',
             $bodyHtml
         );
 

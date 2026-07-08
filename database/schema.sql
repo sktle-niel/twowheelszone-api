@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS contact_messages (
     appointment_tz  VARCHAR(64)  NULL,                    -- client's IANA timezone (e.g. Asia/Dubai)
     meeting_type VARCHAR(10)     NULL,                    -- online | inperson
     meeting_link VARCHAR(300)    NULL,                    -- Google Meet link (online only)
+    duration_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 60, -- 30 | 60 | 90 | 120
     reminder_day_sent  TINYINT(1) NOT NULL DEFAULT 0,     -- "tomorrow" reminder emailed
     reminder_soon_sent TINYINT(1) NOT NULL DEFAULT 0,     -- "starting soon" reminder emailed
     created_at  TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS franchise_applications (
     appointment_tz  VARCHAR(64)  NULL,                    -- client's IANA timezone (e.g. Asia/Dubai)
     meeting_type VARCHAR(10)     NULL,                    -- online | inperson
     meeting_link VARCHAR(300)    NULL,                    -- Google Meet link (online only)
+    duration_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 60, -- 30 | 60 | 90 | 120
     reminder_day_sent  TINYINT(1) NOT NULL DEFAULT 0,     -- "tomorrow" reminder emailed
     reminder_soon_sent TINYINT(1) NOT NULL DEFAULT 0,     -- "starting soon" reminder emailed
     created_at   TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,

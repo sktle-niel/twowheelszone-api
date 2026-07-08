@@ -48,11 +48,12 @@ function twz_local_minutes(DateTimeImmutable $dt, string $tz): int
     return (int) $local->format('G') * 60 + (int) $local->format('i');
 }
 
-// A one-hour call starting at $minutes fits the window [startHour, endHour]:
-// it starts no earlier than the window opens and is finished by the close.
-function twz_call_fits(int $minutes, int $startHour, int $endHour): bool
+// A meeting starting at $minutes and lasting $durationMinutes fits the
+// window [startHour, endHour]: it starts no earlier than the window opens
+// and is finished by the close.
+function twz_call_fits(int $minutes, int $startHour, int $endHour, int $durationMinutes = 60): bool
 {
-    return $minutes >= $startHour * 60 && $minutes + 60 <= $endHour * 60;
+    return $minutes >= $startHour * 60 && $minutes + $durationMinutes <= $endHour * 60;
 }
 
 // "Fri, Jul 10, 2026 · 4:00 PM"
@@ -61,9 +62,17 @@ function twz_format_moment(DateTimeImmutable $dt): string
     return $dt->format('D, M j, Y') . ' · ' . $dt->format('g:i A');
 }
 
+// "Fri, Jul 10, 2026 · 4:00 PM - 5:00 PM" — start and end always land on the
+// same calendar day for every duration we offer (max 2 hours) against
+// calling windows that close in the evening.
+function twz_format_range(DateTimeImmutable $start, DateTimeImmutable $end): string
+{
+    return $start->format('D, M j, Y') . ' · ' . $start->format('g:i A') . ' - ' . $end->format('g:i A');
+}
+
 // Both views of a stored appointment, or null when none is set.
 // $utc is "Y-m-d H:i:s" in UTC; $tz is the client's IANA timezone.
-function twz_appointment_view(?string $utc, ?string $tz): ?array
+function twz_appointment_view(?string $utc, ?string $tz, int $durationMinutes = 60): ?array
 {
     if ($utc === null || $utc === '' || $tz === null || $tz === '') {
         return null;
@@ -74,10 +83,14 @@ function twz_appointment_view(?string $utc, ?string $tz): ?array
     } catch (Throwable $e) {
         return null;
     }
+    $clientEnd = $client->modify("+{$durationMinutes} minutes");
+    $ph        = twz_to_ph($dt);
+    $phEnd     = $ph->modify("+{$durationMinutes} minutes");
     return [
-        'client_time' => twz_format_moment($client),
-        'client_tz'   => $tz,
-        'ph_time'     => twz_format_moment(twz_to_ph($dt)),
-        'utc'         => $dt->format(DateTimeInterface::ATOM),
+        'client_time'      => twz_format_range($client, $clientEnd),
+        'client_tz'        => $tz,
+        'ph_time'          => twz_format_range($ph, $phEnd),
+        'utc'              => $dt->format(DateTimeInterface::ATOM),
+        'duration_minutes' => $durationMinutes,
     ];
 }

@@ -30,7 +30,7 @@ try {
     foreach (['franchise' => 'franchise_applications', 'contact' => 'contact_messages'] as $k => $table) {
         $stmt = $pdo->prepare(
             "SELECT name, status, appointment_utc, appointment_tz,
-                    meeting_type, meeting_link, created_at
+                    meeting_type, meeting_link, duration_minutes, created_at
                FROM $table WHERE reference = ? LIMIT 1"
         );
         $stmt->execute([$ref]);
@@ -43,7 +43,11 @@ try {
         json_out(['found' => false]);
     }
 
-    $appointment = twz_appointment_view($row['appointment_utc'], $row['appointment_tz']);
+    $appointment = twz_appointment_view(
+        $row['appointment_utc'],
+        $row['appointment_tz'],
+        (int) ($row['duration_minutes'] ?? 60)
+    );
     if ($appointment !== null) {
         $appointment['meeting_type'] = $row['meeting_type']; // online | inperson | null
         $appointment['meeting_link'] = $row['meeting_type'] === 'online' ? $row['meeting_link'] : null;

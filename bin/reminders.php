@@ -4,12 +4,12 @@
 //
 //   php bin/reminders.php
 //
-// For every scheduled call it sends, to BOTH the client and the owner:
-//   1. a "your call is tomorrow" reminder  (REMINDER_DAY_HOURS before, default 24h)
-//   2. a "starting soon" reminder          (REMINDER_SOON_MINUTES before, default 90m)
+// For every scheduled meeting it sends, to BOTH the client and the owner:
+//   1. a "your meeting is tomorrow" reminder  (REMINDER_DAY_HOURS before, default 24h)
+//   2. a "starting soon" reminder             (REMINDER_SOON_MINUTES before, default 90m)
 //
 // The reminder_*_sent flags stop duplicates; scheduling/rescheduling resets
-// them (see admin.php), so a moved call gets fresh reminders for its new time.
+// them (see admin.php), so a moved meeting gets fresh reminders for its new time.
 
 require __DIR__ . '/../app/env.php';
 load_env(dirname(__DIR__) . '/.env');
@@ -52,7 +52,11 @@ function twz_send_reminder(
     string $when,       // "tomorrow" | "in about 1 hour 30 minutes"
     string $statusUrl
 ): bool {
-    $view = twz_appointment_view($row['appointment_utc'], $row['appointment_tz']);
+    $view = twz_appointment_view(
+        $row['appointment_utc'],
+        $row['appointment_tz'],
+        (int) ($row['duration_minutes'] ?? 60)
+    );
     if ($view === null) {
         return false;
     }
@@ -64,9 +68,9 @@ function twz_send_reminder(
         $config['mail'],
         (string) $row['email'],
         (string) $row['name'],
-        "Reminder: your call is $when — Two Wheels Zone [{$row['reference']}]",
-        'Hi ' . htmlspecialchars($firstName) . ", your call is $when!",
-        '<p style="color:#3f3f3a;font-size:14px;line-height:1.6;">Our team will call you on<br>'
+        "Reminder: your meeting is $when — Two Wheels Zone [{$row['reference']}]",
+        'Hi ' . htmlspecialchars($firstName) . ", your meeting is $when!",
+        '<p style="color:#3f3f3a;font-size:14px;line-height:1.6;">Our team will meet with you on<br>'
             . '<strong style="font-size:16px;">' . htmlspecialchars($view['client_time']) . '</strong>'
             . ($abroad
                 ? ' <span style="color:#6f6f6a;">(your time — ' . htmlspecialchars((string) $row['appointment_tz']) . ')</span>'
@@ -80,8 +84,8 @@ function twz_send_reminder(
     // --- Owner reminder (PH time first) ---
     $ownerOk = twz_send_owner_email(
         $config['mail'],
-        "Reminder: call $when — {$row['name']} [{$row['reference']}]",
-        "Upcoming call $when",
+        "Reminder: meeting $when — {$row['name']} [{$row['reference']}]",
+        "Upcoming meeting $when",
         [
             'Type'      => $kindLabel,
             'Reference' => $row['reference'],
@@ -114,7 +118,7 @@ try {
         $due = $pdo->query(
             "SELECT id, reference, name, email, dial, mobile,
                     appointment_utc, appointment_tz, meeting_type, meeting_link,
-                    reminder_day_sent, reminder_soon_sent,
+                    duration_minutes, reminder_day_sent, reminder_soon_sent,
                     (appointment_utc <= UTC_TIMESTAMP() + INTERVAL $soonMins MINUTE) AS soon_due
              FROM $table
              WHERE status = 'scheduled'
@@ -129,7 +133,7 @@ try {
         )->fetchAll();
 
         foreach ($due as $row) {
-            // The tighter window wins: if the call is already inside the
+            // The tighter window wins: if the meeting is already inside the
             // "soon" window, send that one and consider "day" covered too.
             if (!$row['reminder_soon_sent'] && $row['soon_due']) {
                 if (twz_send_reminder($config, $meta['label'], $row, 'in about ' . twz_soon_phrase($soonMins), $statusUrl)) {
